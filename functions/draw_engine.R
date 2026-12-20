@@ -100,7 +100,7 @@ generate_candidate <- function(players, better_half, worse_half, num_fields) {
 }
 
 # Gewichte: Hierarchie über Größenordnungen (höhere Prio dominiert immer)
-.W_PARTNER <- 1e8; .W_PREV <- 1e6; .W_TEAM <- 1e4; .W_OPP <- 1e2; .W_BALANCE <- 1
+.W_PARTNER <- 1e8; .W_BALANCE <- 1e6; .W_PREV <- 1e4; .W_TEAM <- 1e2; .W_OPP <- 1
 
 score_draw <- function(pairings, histories, ranking) {
   partner <- histories$partner; prev <- histories$prev
@@ -109,7 +109,9 @@ score_draw <- function(pairings, histories, ranking) {
     if (length(k)) ranking$rank[k] else 9999L }
   pen <- 0; viol <- c(partner = FALSE, prev = FALSE, team = FALSE, opp = FALSE, balance = FALSE)
   tid <- function(x) paste(sort(x), collapse = "|")
-  med <- stats::median(ranking$rank)
+  # Median der Spieler DIESER Runde — Aussetzer dürfen die Hälften nicht verschieben
+  med <- stats::median(vapply(unlist(lapply(pairings, function(p) c(p$team1, p$team2))),
+                              rank_of, numeric(1)))
   for (p in pairings) {
     t1 <- p$team1; t2 <- p$team2
     in_hist <- function(h, a, b) !is.null(h[[as.character(a)]]) && b %in% h[[as.character(a)]]
@@ -138,7 +140,9 @@ generate_round_draw <- function(state, round, seed = 1L, n_candidates = 300L,
                                 n_fields = state$settings$num_fields) {
   set.seed(seed)
   active_ids <- ts_active_players(state)$player_id
-  ranking <- create_ranking(state$games, active_ids)
+  tiebreaker <- state$settings$tiebreaker_order
+  if (is.null(tiebreaker)) tiebreaker <- "diff_first"
+  ranking <- create_ranking(state$games, active_ids, tiebreaker)
   # Sicherstellen: jede aktive ID hat einen Rang
   missing <- setdiff(active_ids, ranking$player_id)
   if (length(missing)) ranking <- rbind(ranking[, c("rank","player_id")],
@@ -163,6 +167,14 @@ generate_round_draw <- function(state, round, seed = 1L, n_candidates = 300L,
     sc <- score_draw(cand, histories, ranking)
     if (sc$penalty < best_pen) { best <- cand; best_pen <- sc$penalty; best_q <- sc$satisfied
       if (best_pen == 0) break }
+  }
+  # Stark/schwach-Paarungen erzwingen eine Partner-Wiederholung? Neue Partner gehen vor
+  # (Prio 1 vor Prio 2) -> zusätzlich Kandidaten ohne feste Hälften prüfen.
+  if (best_pen >= .W_PARTNER) for (i in seq_len(n_candidates)) {
+    mix <- sample(players)
+    cand <- generate_candidate(players, mix[seq_len(mid)], mix[(mid + 1L):length(mix)], num_fields)
+    sc <- score_draw(cand, histories, ranking)
+    if (sc$penalty < best_pen) { best <- cand; best_pen <- sc$penalty; best_q <- sc$satisfied }
   }
   list(pairings = best, byes = sel$byes, penalty = best_pen, quality = best_q)
 }

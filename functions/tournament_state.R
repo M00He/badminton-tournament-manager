@@ -46,8 +46,15 @@ new_tournament_state <- function(name = NULL, created_at = NULL) {
 ts_add_player <- function(state, name, gender) {
   name <- trimws(name)
   if (name == "") stop("Name darf nicht leer sein.")
-  if (name %in% state$players$name) stop("Spieler existiert bereits.")
   if (!gender %in% c("m", "w")) stop("Geschlecht muss 'm' oder 'w' sein.")
+  known <- which(state$players$name == name)
+  if (length(known)) {
+    if (isTRUE(state$players$active[known])) stop("Spieler existiert bereits.")
+    # Ausgeschiedener Spieler kommt zurück: gleiche ID, Historie bleibt erhalten
+    state$players$active[known] <- TRUE
+    state$players$gender[known] <- gender
+    return(state)
+  }
   new_row <- data.frame(
     player_id = .next_id(state$players$player_id),
     name = name, gender = gender, active = TRUE,
@@ -111,6 +118,9 @@ ts_start_tournament <- function(state, num_rounds, num_fields, game_system,
     num_rounds <- length(plan_field_sequence)
     num_fields <- max(plan_field_sequence)
   } else {
+    valid_count <- function(x) length(x) == 1L && !is.na(x) && x >= 1
+    if (!valid_count(num_rounds)) stop("Bitte eine gültige Anzahl Runden angeben.")
+    if (!valid_count(num_fields)) stop("Bitte eine gültige Anzahl Felder angeben.")
     plan_field_sequence <- NULL
   }
   state$settings <- list(num_rounds = as.integer(num_rounds),
@@ -272,5 +282,10 @@ migrate_state <- function(raw) {
 
 state_from_json <- function(json) {
   raw <- jsonlite::fromJSON(json, simplifyVector = TRUE, simplifyDataFrame = FALSE)
+  # Gültiges JSON muss noch kein Turnierstand sein (z. B. "{}") — sonst bricht die App später ab.
+  ok <- is.list(raw) && is.list(raw$settings) &&
+    length(raw$status) == 1L && raw$status %in% c("setup", "running", "finished") &&
+    length(raw$current_round) == 1L && is.numeric(raw$current_round)
+  if (!ok) stop("Datei enthält keinen gültigen Turnierstand.")
   migrate_state(raw)
 }

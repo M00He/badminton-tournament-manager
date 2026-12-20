@@ -112,9 +112,12 @@ module_setup_server <- function(id, state_rv) {
 
     observeEvent(input$remove_player, {
       # Im laufenden Turnier muss der Restplan neu berechnet werden — das macht nur der Spieltag.
-      if (state_rv()$status == "running") {
-        showNotification("Das Turnier läuft — bitte im Spieltag „Teilnehmer scheidet aus“ verwenden.",
-                         type = "warning")
+      s <- state_rv()
+      if (s$status == "running") {
+        drawn <- any(s$games$round == s$current_round)
+        showNotification(paste0("Das Turnier läuft — bitte ",
+          if (drawn) "erst die laufende Runde abschließen, „Nächste Runde“ wählen und dann " else "",
+          "im Spieltag „Teilnehmer scheidet aus“ verwenden."), type = "warning")
         return()
       }
       state_rv(ts_remove_player(state_rv(), as.integer(input$remove_player)))
