@@ -67,6 +67,33 @@ test_that("'Anders planen' nach Austritt: andere Begegnungen, gleiche Teams und 
   })
 })
 
+test_that("'Anders planen' im normalen Voraus-Plan liefert eine andere Runde", {
+  for (cfg in list(c(8L, 2L), c(10L, 2L), c(16L, 4L))) {
+    s <- mk_plan(cfg[1], cfg[2])
+    rv <- reactiveVal(play_round(s, pairs_in_order(seq_len(cfg[1]), s$settings$plan_field_sequence[1])))
+    testServer(module_matchday_server, args = list(state_rv = rv), {
+      session$setInputs(preview = 1)
+      for (i in 1:3) {
+        before <- matchup_key(preview_rv()$pairings)
+        session$setInputs(reroll = i)
+        expect_false(identical(matchup_key(preview_rv()$pairings), before), info = paste(cfg, collapse = "/"))
+      }
+    })
+  }
+})
+
+test_that("Wechsel auf rundenweise verwirft den alten Vorschlag", {
+  rv <- reactiveVal(after_dropout())
+  testServer(module_matchday_server, args = list(state_rv = rv), {
+    session$setInputs(preview = 1)
+    expect_false(is.null(preview_rv()))
+    rv(ts_add_player(rv(), "Neu", "m"))
+    session$setInputs(preview = 2)
+    expect_equal(rv()$settings$schedule_mode, "round_by_round")
+    expect_null(preview_rv())
+  })
+})
+
 test_that("Rangliste: abgelehntes Ergebnis speichert die Paarung nicht", {
   s <- ts_start_tournament(mk_players(8), 3L, 2L, "single_15")
   s <- play_round(s, pairs_in_order(1:8, 2))
@@ -85,7 +112,8 @@ test_that("Rangliste: abgelehntes Ergebnis speichert die Paarung nicht", {
 })
 
 test_that("Sicherung: gueltiges JSON ohne Turnierstand wird abgelehnt", {
-  for (j in c("{}", "[]", "5", '{"status":"running"}', '{"status":"x","current_round":1}'))
+  for (j in c("{}", "[]", "5", '{"status":"running"}', '{"status":"x","current_round":1}',
+              '{"status":"running","current_round":1,"settings":{}}'))
     expect_error(state_from_json(j), info = j)
   for (s in list(new_tournament_state(), mk_players(1), mk_plan(8, 2)))
     expect_equal(state_from_json(state_to_json(s))$players, s$players)
@@ -136,14 +164,14 @@ test_that("Auslosung: keine Partner-Wiederholung, solange eine andere Paarung mo
 
 test_that("Auslosung: nutzt den gewaehlten Tiebreaker", {
   s <- ts_start_tournament(mk_players(8), 3L, 2L, "single_15", tiebreaker_order = "direct_first")
-  used <- character(0); orig <- create_ranking
+  calls <- new.env(); calls$used <- character(0); orig <- create_ranking
   env <- environment(generate_round_draw)
   assign("create_ranking", function(games, player_ids, tiebreaker_order = "diff_first") {
-    used <<- c(used, tiebreaker_order); orig(games, player_ids, tiebreaker_order)
+    calls$used <- c(calls$used, tiebreaker_order); orig(games, player_ids, tiebreaker_order)
   }, envir = env)
   on.exit(assign("create_ranking", orig, envir = env))
   generate_round_draw(s, 1L, n_candidates = 5L)
-  expect_equal(unique(used), "direct_first")
+  expect_equal(unique(calls$used), "direct_first")
 })
 
 test_that("Lange Plaene sind bis zum Ende spielbar (16 Spieler, 13 und 15 Runden)", {

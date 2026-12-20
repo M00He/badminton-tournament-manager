@@ -146,7 +146,7 @@ module_matchday_server <- function(id, state_rv) {
           s2$settings$plan_field_sequence <- NULL
           s2$settings$plan_dropout <- NULL
           s2$plan_replan <- NULL
-          state_rv(s2); full_plan_rv(NULL)
+          state_rv(s2); preview_rv(NULL); full_plan_rv(NULL)
           showNotification("Kein gültiger Voraus-Plan für die Restrunden — ab jetzt rundenweise auslosen.", type = "warning")
           return()
         }
@@ -168,10 +168,11 @@ module_matchday_server <- function(id, state_rv) {
     observeEvent(input$reroll, {
       key <- function() if (!is.null(preview_rv())) matchup_key(preview_rv()$pairings)
       before <- key()
-      # Nach einem Austritt werden nur Begegnungen gemischt: billig, also bis zu einer anderen Runde
-      for (i in seq_len(10L)) {
+      # Ein neuer Versuch kann dieselbe Runde treffen. Nach einem Austritt werden nur Begegnungen
+      # gemischt (billig), sonst wird neu gesucht -> weniger Versuche.
+      for (i in seq_len(if (isTRUE(state_rv()$settings$plan_dropout)) 10L else 3L)) {
         seed_rv(seed_rv() + 1L); do_preview()
-        if (!identical(key(), before) || !isTRUE(state_rv()$settings$plan_dropout)) break
+        if (!identical(key(), before)) break
       }
       if (!is.null(before) && identical(key(), before))
         showNotification("Für diese Runde wurde keine andere Variante gefunden.", type = "message")

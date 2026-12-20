@@ -332,7 +332,7 @@ reoptimize_tail <- function(players, field_sequence, played_rounds, strength,
   for (i in seq_len(n_candidates)) {
     if (proc.time()[["elapsed"]] - started > max_seconds) break
     cand <- generate_schedule(players, field_sequence, locked_rounds = played_rounds,
-                              seed = seed + i, max_restarts = 200L)
+                              seed = seed * 1000L + i, max_restarts = 200L)  # je seed eigener Bereich
     if (is.null(cand)) next
     pen <- schedule_balance_penalty(cand, strength, from_round = n_played + 1L)
     if (pen < best_pen) { best <- cand; best_pen <- pen }

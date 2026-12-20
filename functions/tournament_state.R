@@ -285,7 +285,10 @@ state_from_json <- function(json) {
   # Gültiges JSON muss noch kein Turnierstand sein (z. B. "{}") — sonst bricht die App später ab.
   ok <- is.list(raw) && is.list(raw$settings) &&
     length(raw$status) == 1L && raw$status %in% c("setup", "running", "finished") &&
-    length(raw$current_round) == 1L && is.numeric(raw$current_round)
+    length(raw$current_round) == 1L && is.numeric(raw$current_round) &&
+    length(raw$settings$num_rounds) == 1L && is.numeric(raw$settings$num_rounds) &&
+    length(raw$settings$num_fields) == 1L && is.numeric(raw$settings$num_fields) &&
+    length(raw$settings$game_system) == 1L && is.character(raw$settings$game_system)
   if (!ok) stop("Datei enthält keinen gültigen Turnierstand.")
   migrate_state(raw)
 }
