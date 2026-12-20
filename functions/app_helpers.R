@@ -21,6 +21,16 @@ player_name <- function(state, id) {
   if (length(k)) state$players$name[k] else "?"
 }
 
+# Dropdown-Auswahl: alle aktiven Spieler plus die in `include_ids` (Spieler eines Spiels),
+# damit ein ausgeschiedener Spieler beim Bearbeiten nicht still ersetzt wird.
+player_choices <- function(state, include_ids = integer(0)) {
+  pl <- state$players
+  active <- pl$active %in% TRUE
+  keep <- active | pl$player_id %in% include_ids
+  labels <- ifelse(active, pl$name, paste(pl$name, "(ausgeschieden)"))
+  setNames(as.character(pl$player_id[keep]), labels[keep])
+}
+
 # Verfügbare Spieler-IDs für einen Dropdown-Slot der manuellen Runde-1-Eingabe:
 # alle aktiven IDs minus die in ANDEREN Slots gewählten; die eigene Wahl bleibt erhalten.
 # all_ids und die Werte in `selections` sind character; `selections` ist nach Slot benannt.

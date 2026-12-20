@@ -248,8 +248,12 @@ module_matchday_server <- function(id, state_rv) {
         } else {
           s$settings$plan_field_sequence <- r$field_sequence
           s$settings$num_rounds <- r$num_rounds
-          s$settings$plan_dropout <- TRUE
-          s$plan_replan <- r$schedule
+          # Vor Runde 1 gibt es noch nichts Gespieltes: nur die neue Felder-Folge übernehmen.
+          # Runde 1 wird manuell gelost, der Restplan wird danach um sie herum berechnet.
+          if (nrow(s$games) > 0) {
+            s$settings$plan_dropout <- TRUE
+            s$plan_replan <- r$schedule
+          }
           showNotification(sprintf("Spieler ausgeschieden — neuer Restplan: %d Runden insgesamt.", r$num_rounds), type = "message")
         }
       } else {
@@ -277,45 +281,67 @@ module_matchday_server <- function(id, state_rv) {
       !is.null(info) && info$is_best_of_3
     })
 
-    output$fields <- renderUI({
-      g <- cur_round_games()
-      if (nrow(g) == 0) return(div(style = "margin-top:10px;", em("Noch keine Auslosung übernommen.")))
-      s <- state_rv()
-      bo3 <- is_best_of_3()
-      pl <- ts_active_players(s)
-      pchoices <- setNames(as.character(pl$player_id), pl$name)
-      tagList(lapply(seq_len(nrow(g)), function(i) {
-        x <- g[i, ]; gid <- x$game_id; locked <- isTRUE(x$locked)
-        num <- function(suffix, val) numericInput(ns(paste0(suffix, "_", gid)), NULL,
-          value = if (length(val) == 0 || is.na(val)) NULL else val, min = 0, width = "70px")
-        sets_inputs <- function(side) {
-          if (bo3) tagList(num(paste0(side, "s1"), x[[paste0(side, "_set1")]]),
-                           num(paste0(side, "s2"), x[[paste0(side, "_set2")]]),
-                           num(paste0(side, "s3"), x[[paste0(side, "_set3")]]))
-          else num(paste0(side, "s1"), x[[paste0(side, "_set1")]])
+    # Jedes Feld ist ein eigener Output, der nur von seinen eigenen Daten abhängt. So bleiben
+    # ungespeicherte Eingaben der anderen Felder erhalten, wenn ein Feld gespeichert wird.
+    # (reactiveValues/reactiveVal lösen nur bei tatsächlich geändertem Wert aus.)
+    game_ids_rv <- reactiveVal(integer(0))
+    game_data <- reactiveValues()
+    registered <- new.env(parent = emptyenv())
+
+    observe({
+      s <- state_rv(); g <- cur_round_games(); bo3 <- is_best_of_3()
+      lapply(seq_len(nrow(g)), function(i) {
+        x <- as.list(g[i, ]); key <- as.character(x$game_id)
+        game_data[[key]] <- list(
+          game = x, bo3 = bo3,
+          choices = player_choices(s, c(x$t1_p1, x$t1_p2, x$t2_p1, x$t2_p2)))
+        if (!exists(key, envir = registered, inherits = FALSE)) {
+          assign(key, TRUE, envir = registered)
+          output[[paste0("game_", key)]] <- renderUI(game_card(game_data[[key]]))
         }
-        psel <- function(suffix, cur) selectInput(ns(paste0("p_", suffix, "_", gid)), NULL,
-          choices = pchoices, selected = as.character(cur), width = "100%")
-        team_col <- function(side, p1, p2) {
-          if (locked) {
-            tagList(strong(paste(player_name(s, p1), "&", player_name(s, p2))),
-                    span(sprintf(" — %d Sätze", x[[paste0(side, "_points")]])))
-          } else {
-            tagList(psel(paste0(side, "p1"), p1), psel(paste0(side, "p2"), p2), sets_inputs(side))
-          }
-        }
-        card(
-          card_header(sprintf("Feld %d%s", x$field, if (locked) " (gesperrt)" else "")),
-          fluidRow(
-            column(5, strong("Team 1"), team_col("t1", x$t1_p1, x$t1_p2)),
-            column(2, div(style = "text-align:center;padding-top:20px;", "vs")),
-            column(5, strong("Team 2"), team_col("t2", x$t2_p1, x$t2_p2))
-          ),
-          if (!locked) actionButton(ns(paste0("save_", gid)), "Speichern", class = "btn-primary btn-sm",
-            onclick = sprintf("Shiny.setInputValue('%s', %d, {priority:'event'})", ns("save_game"), gid))
-        )
-      }))
+      })
+      game_ids_rv(g$game_id)
     })
+
+    output$fields <- renderUI({
+      ids <- game_ids_rv()
+      if (length(ids) == 0) return(div(style = "margin-top:10px;", em("Noch keine Auslosung übernommen.")))
+      tagList(lapply(ids, function(gid) uiOutput(ns(paste0("game_", gid)))))
+    })
+
+    game_card <- function(d) {
+      x <- d$game; bo3 <- d$bo3; pchoices <- d$choices
+      gid <- x$game_id; locked <- isTRUE(x$locked)
+      pname <- function(id) names(pchoices)[match(as.character(id), pchoices)]
+      num <- function(suffix, val) numericInput(ns(paste0(suffix, "_", gid)), NULL,
+        value = if (length(val) == 0 || is.na(val)) NULL else val, min = 0, width = "70px")
+      sets_inputs <- function(side) {
+        if (bo3) tagList(num(paste0(side, "s1"), x[[paste0(side, "_set1")]]),
+                         num(paste0(side, "s2"), x[[paste0(side, "_set2")]]),
+                         num(paste0(side, "s3"), x[[paste0(side, "_set3")]]))
+        else num(paste0(side, "s1"), x[[paste0(side, "_set1")]])
+      }
+      psel <- function(suffix, cur) selectInput(ns(paste0("p_", suffix, "_", gid)), NULL,
+        choices = pchoices, selected = as.character(cur), width = "100%")
+      team_col <- function(side, p1, p2) {
+        if (locked) {
+          tagList(strong(paste(pname(p1), "&", pname(p2))),
+                  span(sprintf(" — %d Sätze", x[[paste0(side, "_points")]])))
+        } else {
+          tagList(psel(paste0(side, "p1"), p1), psel(paste0(side, "p2"), p2), sets_inputs(side))
+        }
+      }
+      card(
+        card_header(sprintf("Feld %d%s", x$field, if (locked) " (gesperrt)" else "")),
+        fluidRow(
+          column(5, strong("Team 1"), team_col("t1", x$t1_p1, x$t1_p2)),
+          column(2, div(style = "text-align:center;padding-top:20px;", "vs")),
+          column(5, strong("Team 2"), team_col("t2", x$t2_p1, x$t2_p2))
+        ),
+        if (!locked) actionButton(ns(paste0("save_", gid)), "Speichern", class = "btn-primary btn-sm",
+          onclick = sprintf("Shiny.setInputValue('%s', %d, {priority:'event'})", ns("save_game"), gid))
+      )
+    }
 
     read_sets <- function(gid, side) {
       if (is_best_of_3()) {
@@ -335,22 +361,23 @@ module_matchday_server <- function(id, state_rv) {
     observeEvent(input$save_game, {
       gid <- as.integer(input$save_game); s <- state_rv()
       sys <- s$settings$game_system
-      # 1) Paarung übernehmen (falls Spieler von Hand geändert wurden)
+      # 1) Paarung übernehmen (falls Spieler von Hand geändert wurden). Geschrieben wird erst am
+      #    Ende, damit ein ungültiges Ergebnis nicht die Eingaben des Feldes verwirft.
       pp <- read_players(gid)
       if (!any(is.na(c(pp$t1, pp$t2)))) {
-        ok <- tryCatch({ state_rv(ts_set_game_players(state_rv(), gid, pp$t1, pp$t2)); TRUE },
-                       error = function(e) { showNotification(conditionMessage(e), type = "warning"); FALSE })
-        if (!isTRUE(ok)) return()
+        s <- tryCatch(ts_set_game_players(s, gid, pp$t1, pp$t2),
+                      error = function(e) { showNotification(conditionMessage(e), type = "warning"); NULL })
+        if (is.null(s)) return()
       }
       # 2) Ergebnis (falls eingegeben) validieren + speichern
       t1 <- as.integer(read_sets(gid, "t1")); t2 <- as.integer(read_sets(gid, "t2"))
       if (all(is.na(t1)) && all(is.na(t2))) {
-        showNotification("Paarung gespeichert.", type = "message"); return()
+        state_rv(s); showNotification("Paarung gespeichert.", type = "message"); return()
       }
       val <- if (is_best_of_3()) validate_best_of_3(t1, t2, sys) else validate_single_set(t1[1], t2[1], sys)
       if (!val$valid) { showNotification(val$message, type = "warning"); return() }
       tryCatch({
-        state_rv(ts_save_result(state_rv(), gid, t1, t2))
+        state_rv(ts_save_result(s, gid, t1, t2))
         showNotification("Ergebnis gespeichert.", type = "message")
       }, error = function(e) showNotification(conditionMessage(e), type = "error"))
     })
