@@ -49,6 +49,7 @@ verify_schedule <- function(schedule, players) {
 # Größtes G (Bedingung: P*G durch 4 teilbar -> Felder gehen auf), das in R Runden aufgeht.
 # Hinweis: G muss NICHT gerade sein; bei P teilbar durch 4 ist ungerades G gueltig.
 max_games_for <- function(P, F_max, R) {
+  F_max <- min(F_max, P %/% 4L)           # mehr Felder als P %/% 4 lassen sich nicht besetzen
   if (min(P - 1L, R) < 2L) return(0L)   # sonst liefe seq.int(2, <2) absteigend
   best <- 0L
   for (G in seq.int(2L, min(P - 1L, R), by = 1L)) {
@@ -73,7 +74,11 @@ field_sequence_for <- function(P, F_max, R) {
 
 # Feasibility-Leiter: für jede sinnvolle Rundenzahl eine Option.
 plan_options <- function(P, F_max, min_games = 4L, max_rounds = NULL) {
-  if (is.null(max_rounds)) max_rounds <- P - 1L  # G <= P-1 ist die Obergrenze
+  f_eff <- min(F_max, P %/% 4L)
+  if (f_eff < 1L) return(list())
+  # Bei wenigen Feldern braucht schon min_games mehr als P-1 Runden (z. B. 5 Spieler / 1 Feld)
+  if (is.null(max_rounds))
+    max_rounds <- max(P - 1L, as.integer(ceiling(P * min_games / (4 * f_eff))))
   if (max_rounds < 2L) return(list())
   out <- list()
   for (R in seq.int(2L, max_rounds)) {
@@ -154,6 +159,10 @@ generate_schedule <- function(players, field_sequence, locked_rounds = NULL,
   id_of <- players                                 # idx -> player_id
   to_idx <- function(id) match(id, id_of)
   n_locked <- if (is.null(locked_rounds)) 0L else length(locked_rounds)
+  # Gespielte Runde mit unbekanntem (z. B. ausgeschiedenem) Spieler -> kein Plan moeglich
+  locked_ids <- unlist(lapply(locked_rounds, function(lr)
+    lapply(lr$games, function(gm) c(gm$team1, gm$team2))))
+  if (!all(locked_ids %in% id_of)) return(NULL)
 
   has_init <- !is.null(init_games)
   init_vec <- integer(P)

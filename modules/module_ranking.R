@@ -90,8 +90,7 @@ module_ranking_server <- function(id, state_rv) {
       g <- s$games[s$games$game_id == gid, ]
       if (nrow(g) == 0) return()
       bo3 <- isTRUE(get_game_system_info(s$settings$game_system)$is_best_of_3)
-      pl <- ts_active_players(s)
-      pchoices <- setNames(as.character(pl$player_id), pl$name)
+      pchoices <- player_choices(s, c(g$t1_p1, g$t1_p2, g$t2_p1, g$t2_p2))
       num <- function(idsuf, val) numericInput(ns(idsuf), NULL,
         value = if (length(val) == 0 || is.na(val)) NULL else val, min = 0, width = "80px")
       psel <- function(idsuf, cur) selectInput(ns(idsuf), NULL, choices = pchoices, selected = as.character(cur))
