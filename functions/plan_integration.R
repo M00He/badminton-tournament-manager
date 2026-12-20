@@ -89,8 +89,17 @@ replan_after_dropout <- function(state, seed = 1L) {
   ord <- order(vapply(cands, function(cc) cc$dist, numeric(1)))
   for (j in ord) {
     cc <- cands[[j]]
-    sched <- generate_schedule(active, cc$fs, init_games = cur,
-                               forbidden_pairs = info$used, seed = seed)
+    sched <- if (k == 0L) {
+      # Runde 1 wird noch manuell gelost. Jede Runde 1 ist bis auf Umbenennung gleich, also
+      # reicht eine Beispielrunde, um die Fortsetzbarkeit des Plans zu prüfen.
+      f1 <- cc$fs[1]
+      r1 <- list(field_count = f1, byes = active[-seq_len(4L * f1)],
+                 games = lapply(seq_len(f1), function(f)
+                   list(field = f, team1 = active[4L * f - 3:2], team2 = active[4L * f - 1:0])))
+      generate_schedule(active, cc$fs, locked_rounds = list(r1), seed = seed)
+    } else {
+      generate_schedule(active, cc$fs, init_games = cur, forbidden_pairs = info$used, seed = seed)
+    }
     if (!is.null(sched)) {
       schedule <- lapply(seq_along(sched), function(m) {
         rd <- sched[[m]]
@@ -105,15 +114,29 @@ replan_after_dropout <- function(state, seed = 1L) {
 
 # Re-Plan-Pfad nach einem Dropout: FOLGT dem beim Austritt erzeugten, bewiesenen Restplan
 # (state$plan_replan) — KEINE Neu-Ableitung pro Runde (sonst driften die Pausen und ein
-# Spieler kann stranden). Liefert die gespeicherten Runden ab current_round.
+# Spieler kann stranden). Liefert die gespeicherten Runden ab current_round. Ein anderer seed
+# ("Anders planen") mischt nur, welche Teams gegeneinander spielen — Teams und Pausen bleiben.
 .plan_remaining_dropout <- function(state, seed = 1L, n_candidates = 300L) {
   rp <- state$plan_replan
   if (is.null(rp) || length(rp) == 0L) return(NULL)
   k <- state$current_round
   out <- list()
-  for (rd in rp) if (!is.null(rd$round) && rd$round >= k)
-    out[[length(out) + 1L]] <- list(round = as.integer(rd$round), pairings = rd$games, byes = rd$byes)
+  for (rd in rp) if (!is.null(rd$round) && rd$round >= k) {
+    games <- rd$games
+    if (seed != 1L && length(games) > 1L) {
+      set.seed(seed * 1000L + rd$round)
+      teams <- sample(unlist(lapply(games, function(gm) list(gm$team1, gm$team2)), recursive = FALSE))
+      for (i in seq_along(games)) {
+        games[[i]]$team1 <- teams[[2L * i - 1L]]; games[[i]]$team2 <- teams[[2L * i]]
+      }
+    }
+    out[[length(out) + 1L]] <- list(round = as.integer(rd$round), pairings = games, byes = rd$byes)
+  }
   if (length(out) == 0L) return(NULL)
+  # Seit dem Austritt kam jemand dazu (oder zurück): der gespeicherte Plan kennt ihn nicht
+  planned <- unlist(lapply(out, function(rd)
+    c(rd$byes, unlist(lapply(rd$pairings, function(p) c(p$team1, p$team2))))))
+  if (!setequal(planned, ts_active_players(state)$player_id)) return(NULL)
   out
 }
 

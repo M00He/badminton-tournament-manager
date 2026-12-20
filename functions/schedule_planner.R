@@ -146,6 +146,38 @@ circle_factorization <- function(P) {
   rounds
 }
 
+# Fast gesättigte Pläne ohne Pausen: ergänzt gespielte Runden über die Kreis-Methode. Die
+# Faktorisierung wird so umbenannt, dass ihre erste Runde der gespielten Runde 1 entspricht;
+# weitere gespielte Runden müssen darin vorkommen (sonst NULL, z. B. nach Handänderung).
+.complete_from_circle <- function(players, field_sequence, locked_rounds, seed = 1L) {
+  P <- length(players); R <- length(field_sequence); n_locked <- length(locked_rounds)
+  if (P %% 4L != 0L || R > P - 1L || any(field_sequence != P %/% 4L)) return(NULL)
+  teams_of <- function(rd) unlist(lapply(rd$games, function(gm) list(gm$team1, gm$team2)),
+                                  recursive = FALSE)
+  key <- function(teams) paste(sort(vapply(teams, function(x)
+    paste(sort(x), collapse = "-"), "")), collapse = " ")
+  fac <- circle_factorization(P)
+  first <- teams_of(locked_rounds[[1]])
+  if (length(first) != P %/% 2L || anyDuplicated(unlist(first))) return(NULL)
+  relabel <- integer(P)
+  relabel[unlist(fac[[1]])] <- unlist(first)
+  fac <- lapply(fac, function(pairs) lapply(pairs, function(p) relabel[p]))
+  used <- match(vapply(locked_rounds, function(rd) key(teams_of(rd)), ""), vapply(fac, key, ""))
+  if (anyNA(used) || anyDuplicated(used)) return(NULL)
+  set.seed(seed)
+  open <- setdiff(seq_len(P - 1L), used)
+  open <- open[sample.int(length(open))]
+  rounds <- c(locked_rounds, vector("list", R - n_locked))
+  for (i in seq_len(R - n_locked)) {
+    teams <- sample(fac[[open[i]]])                # Gegner mischen, Teams bleiben
+    rounds[[n_locked + i]] <- list(
+      field_count = P %/% 4L, byes = integer(0),
+      games = lapply(seq_len(P %/% 4L), function(k)
+        list(field = k, team1 = teams[[2L * k - 1L]], team2 = teams[[2L * k]])))
+  }
+  rounds
+}
+
 # Randomisiert-konstruktiver Generator mit "muss-noch-spielen"-Regel + Neustarts.
 # init_games (benannt player_id->Spiele) seedet games_cnt + verschiebt das Ziel G; dann gilt
 # nur "gleiche Gesamt-Spielzahl" (keine Pausen-Gleichheit). forbidden_pairs sperrt Partnerschaften.
@@ -163,6 +195,7 @@ generate_schedule <- function(players, field_sequence, locked_rounds = NULL,
   locked_ids <- unlist(lapply(locked_rounds, function(lr)
     lapply(lr$games, function(gm) c(gm$team1, gm$team2))))
   if (!all(locked_ids %in% id_of)) return(NULL)
+  done <- tabulate(to_idx(locked_ids), nbins = P)
 
   has_init <- !is.null(init_games)
   init_vec <- integer(P)
@@ -170,7 +203,13 @@ generate_schedule <- function(players, field_sequence, locked_rounds = NULL,
     init_vec <- as.integer(init_games[as.character(id_of)])
     init_vec[is.na(init_vec)] <- 0L
   }
-  G <- (sum(init_vec) + sum(4L * field_sequence)) %/% P
+  total <- sum(init_vec) + sum(4L * field_sequence)
+  if (total %% P != 0L) return(NULL)        # gleiche Spielzahl rechnerisch unmöglich -> nicht suchen
+  G <- total %/% P
+
+  # Wer schon zu viele oder uneinholbar wenige Spiele hat, macht jeden Plan unmöglich.
+  need_left <- G - init_vec - done
+  if (any(need_left < 0L) || any(need_left > R - n_locked)) return(NULL)
 
   forb <- NULL
   if (!is.null(forbidden_pairs) && length(forbidden_pairs)) {
@@ -182,6 +221,12 @@ generate_schedule <- function(players, field_sequence, locked_rounds = NULL,
   no_byes <- all(field_sequence == P %/% 4L) && (P %% 4L == 0L)
   if (n_locked == 0L && !has_init && is.null(forb) && G == P - 1L && no_byes) {
     sc <- .schedule_from_circle(players, field_sequence)
+    if (!is.null(sc)) return(sc)
+  }
+
+  # Fast gesättigt (wenige freie Partner übrig): die Zufallssuche wäre langsam oder erfolglos.
+  if (n_locked > 0L && !has_init && is.null(forb) && no_byes && P >= 12L && G >= P - 4L) {
+    sc <- .complete_from_circle(players, field_sequence, locked_rounds, seed)
     if (!is.null(sc)) return(sc)
   }
 
@@ -222,14 +267,18 @@ generate_schedule <- function(players, field_sequence, locked_rounds = NULL,
       sitout <- cand_bye[order(byes_cnt[cand_bye], runif(length(cand_bye)))][seq_len(n_bye)]
       active <- sample(setdiff(idx, sitout))
 
-      free <- active; teams <- list(); pair_ok <- TRUE
-      while (length(free) >= 2L) {
-        a <- free[1]; rest <- free[-1]
-        compat <- rest[!partner_used[a, rest]]
-        if (length(compat) == 0L) { pair_ok <- FALSE; break }
-        b <- compat[sample.int(length(compat), 1L)]
-        teams[[length(teams) + 1L]] <- c(a, b)
-        free <- setdiff(free, c(a, b))
+      # Scheitert die Paarung, erst neu mischen, bevor der ganze Plan verworfen wird.
+      for (pair_try in seq_len(10L)) {
+        free <- active[sample.int(length(active))]; teams <- list(); pair_ok <- TRUE
+        while (length(free) >= 2L) {
+          a <- free[1]; rest <- free[-1]
+          compat <- rest[!partner_used[a, rest]]
+          if (length(compat) == 0L) { pair_ok <- FALSE; break }
+          b <- compat[sample.int(length(compat), 1L)]
+          teams[[length(teams) + 1L]] <- c(a, b)
+          free <- setdiff(free, c(a, b))
+        }
+        if (pair_ok) break
       }
       if (!pair_ok || length(teams) != 2L * f) { ok <- FALSE; break }
 
@@ -271,15 +320,19 @@ schedule_balance_penalty <- function(schedule, strength, from_round = 1L) {
 }
 
 # Wählt unter gültigen Rest-Completions die beste für die aktuelle Tabelle.
-# current_schedule ist immer Kandidat -> Ergebnis nie schlechter.
+# current_schedule ist immer Kandidat -> Ergebnis nie schlechter. max_seconds begrenzt die Suche,
+# damit die App bei engen Plänen nicht minutenlang hängt.
 reoptimize_tail <- function(players, field_sequence, played_rounds, strength,
-                            current_schedule, n_candidates = 300L, seed = 1L) {
+                            current_schedule, n_candidates = 300L, seed = 1L,
+                            max_seconds = 5) {
+  started <- proc.time()[["elapsed"]]
   n_played <- length(played_rounds)
   best <- current_schedule
   best_pen <- schedule_balance_penalty(best, strength, from_round = n_played + 1L)
   for (i in seq_len(n_candidates)) {
+    if (proc.time()[["elapsed"]] - started > max_seconds) break
     cand <- generate_schedule(players, field_sequence, locked_rounds = played_rounds,
-                              seed = seed + i)
+                              seed = seed * 1000L + i, max_restarts = 200L)  # je seed eigener Bereich
     if (is.null(cand)) next
     pen <- schedule_balance_penalty(cand, strength, from_round = n_played + 1L)
     if (pen < best_pen) { best <- cand; best_pen <- pen }

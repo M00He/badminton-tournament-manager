@@ -113,16 +113,17 @@ module_ranking_server <- function(id, state_rv) {
     observeEvent(input$confirm_edit_game, {
       gid <- session$userData$edit_gid
       if (is.null(gid)) return()
-      sys <- state_rv()$settings$game_system
+      s <- state_rv()
+      sys <- s$settings$game_system
       bo3 <- isTRUE(get_game_system_info(sys)$is_best_of_3)
       rd <- function(idsuf) { v <- input[[idsuf]]; if (is.null(v)) NA_integer_ else as.integer(v) }
       pr <- function(idsuf) { v <- input[[idsuf]]; if (is.null(v) || v == "") NA_integer_ else as.integer(v) }
-      # Spieler (falls geändert) übernehmen
+      # Spieler (falls geändert) übernehmen — geschrieben wird erst zusammen mit dem Ergebnis
       t1p <- c(pr("edit_p_t1p1"), pr("edit_p_t1p2")); t2p <- c(pr("edit_p_t2p1"), pr("edit_p_t2p2"))
       if (!any(is.na(c(t1p, t2p)))) {
-        ok <- tryCatch({ state_rv(ts_set_game_players(state_rv(), gid, t1p, t2p)); TRUE },
-                       error = function(e) { showNotification(conditionMessage(e), type = "warning"); FALSE })
-        if (!isTRUE(ok)) return()
+        s <- tryCatch(ts_set_game_players(s, gid, t1p, t2p),
+                      error = function(e) { showNotification(conditionMessage(e), type = "warning"); NULL })
+        if (is.null(s)) return()
       }
       if (bo3) {
         t1 <- c(rd("edit_t1s1"), rd("edit_t1s2"), rd("edit_t1s3"))
@@ -133,7 +134,7 @@ module_ranking_server <- function(id, state_rv) {
       val <- if (bo3) validate_best_of_3(t1, t2, sys) else validate_single_set(t1[1], t2[1], sys)
       if (!val$valid) { showNotification(val$message, type = "warning"); return() }
       tryCatch({
-        state_rv(ts_edit_result(state_rv(), gid, t1, t2))
+        state_rv(ts_edit_result(s, gid, t1, t2))
         session$userData$edit_gid <- NULL
         removeModal()
         showNotification("Spiel aktualisiert.", type = "message")

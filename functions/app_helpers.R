@@ -21,6 +21,13 @@ player_name <- function(state, id) {
   if (length(k)) state$players$name[k] else "?"
 }
 
+# Begegnungen einer Runde unabhängig von Feld, Seite und Reihenfolge (zum Vergleichen).
+matchup_key <- function(pairings) {
+  team <- function(x) paste(sort(x), collapse = "-")
+  sort(vapply(pairings, function(p)
+    paste(sort(c(team(p$team1), team(p$team2))), collapse = " vs "), ""))
+}
+
 # Dropdown-Auswahl: alle aktiven Spieler plus die in `include_ids` (Spieler eines Spiels),
 # damit ein ausgeschiedener Spieler beim Bearbeiten nicht still ersetzt wird.
 player_choices <- function(state, include_ids = integer(0)) {

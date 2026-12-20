@@ -146,7 +146,7 @@ module_matchday_server <- function(id, state_rv) {
           s2$settings$plan_field_sequence <- NULL
           s2$settings$plan_dropout <- NULL
           s2$plan_replan <- NULL
-          state_rv(s2); full_plan_rv(NULL)
+          state_rv(s2); preview_rv(NULL); full_plan_rv(NULL)
           showNotification("Kein gültiger Voraus-Plan für die Restrunden — ab jetzt rundenweise auslosen.", type = "warning")
           return()
         }
@@ -165,7 +165,18 @@ module_matchday_server <- function(id, state_rv) {
       }
     }
     observeEvent(input$preview, do_preview())
-    observeEvent(input$reroll, { seed_rv(seed_rv() + 1L); do_preview() })
+    observeEvent(input$reroll, {
+      key <- function() if (!is.null(preview_rv())) matchup_key(preview_rv()$pairings)
+      before <- key()
+      # Ein neuer Versuch kann dieselbe Runde treffen. Nach einem Austritt werden nur Begegnungen
+      # gemischt (billig), sonst wird neu gesucht -> weniger Versuche.
+      for (i in seq_len(if (isTRUE(state_rv()$settings$plan_dropout)) 10L else 3L)) {
+        seed_rv(seed_rv() + 1L); do_preview()
+        if (!identical(key(), before)) break
+      }
+      if (!is.null(before) && identical(key(), before))
+        showNotification("Für diese Runde wurde keine andere Variante gefunden.", type = "message")
+    })
 
     output$preview_box <- renderUI({
       d <- preview_rv()
@@ -234,7 +245,7 @@ module_matchday_server <- function(id, state_rv) {
       pid <- suppressWarnings(as.integer(input$leave_player))
       if (is.na(pid)) { showNotification("Bitte einen Spieler wählen.", type = "warning"); return() }
       if (nrow(cur_round_games()) > 0) {
-        showNotification("Bitte erst die laufende Runde abschließen oder verwerfen.", type = "warning"); return()
+        showNotification("Bitte erst die laufende Runde abschließen und „Nächste Runde“ wählen.", type = "warning"); return()
       }
       s <- ts_remove_player(s, pid)
       if (identical(s$settings$schedule_mode, "plan") && s$status == "running") {
@@ -292,15 +303,34 @@ module_matchday_server <- function(id, state_rv) {
       s <- state_rv(); g <- cur_round_games(); bo3 <- is_best_of_3()
       lapply(seq_len(nrow(g)), function(i) {
         x <- as.list(g[i, ]); key <- as.character(x$game_id)
+        ids <- c(x$t1_p1, x$t1_p2, x$t2_p1, x$t2_p2)
         game_data[[key]] <- list(
-          game = x, bo3 = bo3,
-          choices = player_choices(s, c(x$t1_p1, x$t1_p2, x$t2_p1, x$t2_p2)))
+          game = x, bo3 = bo3, names = vapply(ids, function(id) player_name(s, id), ""))
         if (!exists(key, envir = registered, inherits = FALSE)) {
           assign(key, TRUE, envir = registered)
           output[[paste0("game_", key)]] <- renderUI(game_card(game_data[[key]]))
         }
       })
+      # Keine Runde ausgelost: alte Felder vergessen, damit ein neues Turnier frisch zeichnet
+      if (nrow(g) == 0) for (key in ls(registered)) game_data[[key]] <- NULL
       game_ids_rv(g$game_id)
+    })
+
+    # Neuer Spieler während einer Runde: nur die Auswahllisten ergänzen, Eingaben bleiben stehen
+    last <- new.env(parent = emptyenv())
+    observe({
+      s <- state_rv(); prev <- last$state; last$state <- s
+      if (is.null(prev) || identical(prev$players, s$players) || !identical(prev$games, s$games)) return()
+      g <- isolate(cur_round_games())
+      for (i in which(!(g$locked %in% TRUE))) {
+        ids <- c(t1p1 = g$t1_p1[i], t1p2 = g$t1_p2[i], t2p1 = g$t2_p1[i], t2p2 = g$t2_p2[i])
+        for (side in names(ids)) {
+          input_id <- paste0("p_", side, "_", g$game_id[i])
+          cur <- isolate(input[[input_id]])
+          if (is.null(cur) || cur == "") cur <- as.character(ids[[side]])
+          updateSelectInput(session, input_id, choices = player_choices(s, ids), selected = cur)
+        }
+      }
     })
 
     output$fields <- renderUI({
@@ -310,7 +340,10 @@ module_matchday_server <- function(id, state_rv) {
     })
 
     game_card <- function(d) {
-      x <- d$game; bo3 <- d$bo3; pchoices <- d$choices
+      if (is.null(d)) return(NULL)
+      x <- d$game; bo3 <- d$bo3
+      # isolate: neue Spieler dürfen das Feld nicht neu zeichnen (siehe Beobachter oben)
+      pchoices <- player_choices(isolate(state_rv()), c(x$t1_p1, x$t1_p2, x$t2_p1, x$t2_p2))
       gid <- x$game_id; locked <- isTRUE(x$locked)
       pname <- function(id) names(pchoices)[match(as.character(id), pchoices)]
       num <- function(suffix, val) numericInput(ns(paste0(suffix, "_", gid)), NULL,
